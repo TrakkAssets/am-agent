@@ -4,64 +4,85 @@ Asset-management skills for Claude, from [Trakk Assets](https://trakkassets.com)
 
 ## Install
 
+Open the plugin marketplace interactively and add this repo as a source:
+
+```
+/plugin
+```
+
+Choose **Add marketplace** and enter:
+
+```
+TrakkAssets/am-agent
+```
+
+Then install the skill you want from the list. The one-line form works too, if your client
+supports it:
+
 ```
 /plugin marketplace add TrakkAssets/am-agent
 /plugin install lifecycle-review@am-agent
 ```
 
-If `/plugin marketplace add` does not find it, open the marketplace interactively
-with `/plugin` and enter `TrakkAssets/am-agent` when prompted for a source.
+If `/plugin marketplace add` reports that it cannot find the source, use the interactive
+route above — it is the same operation and it is what we have verified.
 
 ## Skills
 
 ### `lifecycle-review`
 
 Turns a **Trakk Lifecycle model export** into something you can interrogate in
-conversation — "is this model complete?", "what does the next 30 years cost?",
-"what if pipework lasted 120 years?" — without opening the app.
+conversation — "is this model complete?", "what does the next 30 years cost?", "what is the
+overdue renewal backlog?", "why is this asset's replacement cost wrong?" — without opening
+the app.
 
-It validates the export (40 checks across structure, referential integrity,
-value domains, numerics and engine consistency), recomputes the renewal
-forecast using the app's own costing logic, compares up to three scenarios
-against a baseline, and assembles a decision pack of inputs, conclusions and
-charts.
+It runs **Trakk's own engine**, server-side, over the export you supply: the model validated
+against the full check suite, the renewal schedule asset by asset, replacement costs
+index-adjusted, the cashflow over whatever horizon you ask for, what-if scenarios, the app's
+charts, coverage, and the data gaps that make a total an understatement. The numbers are
+stamped with the engine version and the export's date, so a report is auditable years later.
 
-Input is a `lifecycle-model-*.zip` as the app exports it, a folder of CSVs, or a
-single CSV.
+Input is a `lifecycle-model-*.zip` as the app exports it.
 
-## The model engine is delivered separately
+### `asset-register`
 
-**This repo carries the skill — the instructions and the domain documentation.
-It does not carry the costing engine.** The engine is licensed separately and
-installed as a directory of scripts; the skill's launcher finds it.
+Builds a Trakk-shaped asset register from your own spreadsheets or a legacy export —
+profiles the columns, maps them to Trakk fields, infers a parent hierarchy, validates, and
+emits a register ready for `lifecycle-review` and the Trakk app importer.
 
-After installing the plugin:
+## `lifecycle-review` needs a Trakk connection
 
-```bash
-node bin/lifecycle.mjs doctor
+**There is nothing to install and no engine to deploy.** The costing engine runs on Trakk's
+servers and the skill reaches it over MCP. What you need from Trakk is one URL and one
+api-key:
+
+```
+https://api.trakkassets.com/mcp
+Authorization: Key <your-api-key>
 ```
 
-That lists every location checked, says why each did or did not resolve, and
-prints how to install. Resolution order:
+Add that as an MCP server in your client. A `GET` on the URL answers with the service name
+and protocol version and needs no credential, so you can confirm the URL is reachable
+before troubleshooting the key.
 
-| | Where |
-|---|---|
-| 1 | `--scripts <dir>` on the command line |
-| 2 | `$TRAKK_LIFECYCLE_SCRIPTS` |
-| 3 | `./trakk-lifecycle.json` — `{ "scripts": "<dir>" }` |
-| 4 | `~/.trakk/lifecycle/scripts/` — the conventional location, needs no configuration |
-
-Any command exits **3** when the engine is not installed. That is a deployment
-problem, not a data problem, and `doctor` is the thing that tells you which.
+Keys carry an **expiry date**. An expired key returns `principal has expired` and Trakk
+reissues it — the file is fine, the credential is not.
 
 ## What it will not do
 
-It does not write back to the Trakk platform. To change a model you edit the
-CSVs and use the app's **Import model (.zip)**. Scenarios are in-memory and
-export as JSON; the app grows its own apply/commit path for those.
+It does not write back to the Trakk platform. To change a model you edit it in the app, or
+edit the CSVs and use the app's **Import model (.zip)**.
 
-Costs are in today's dollars, undiscounted — exactly as the app forecasts them.
-There is no NPV here.
+It does not reach your live Trakk organisation. Everything is computed from the export you
+supply, so the answer describes the model as at the export date.
+
+Costs are in today's dollars, index-adjusted and undiscounted — exactly as the app
+forecasts them. There is no NPV here.
+
+The server is versioned and gains capability over time — validation, scenarios, charts and
+longer horizons arrive as the hosted engine is expanded. The skill asks the server what it
+offers and works from that, so it stays correct against whichever version you are connected
+to.
 
 ## Support
 

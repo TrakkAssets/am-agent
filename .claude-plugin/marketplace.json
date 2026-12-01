@@ -8,14 +8,15 @@
     {
       "name": "lifecycle-review",
       "source": "./plugins/lifecycle-review",
-      "description": "Review, re-cost and scenario-model a Trakk Lifecycle model export \u2014 validate it, recompute the forecast with the app's own costing logic, compare scenarios, produce a decision pack.",
-      "version": "0.3.0",
+      "description": "Review a Trakk Lifecycle model export using Trakk's hosted engine \u2014 validate it against the full check suite, recompute the renewal forecast over any horizon, run what-if scenarios, chart the cashflow and drill into a single asset, with nothing to install. Requires a connection to the Trakk MCP server.",
+      "version": "1.0.0",
       "keywords": [
         "asset-management",
         "lifecycle",
         "renewal",
         "forecast",
         "infrastructure",
+        "mcp",
         "trakk"
       ],
       "category": "data"

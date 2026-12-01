@@ -1,308 +1,145 @@
 ---
 name: lifecycle-review
-description: Review, model and chart a Trakk Lifecycle export (a .zip, or a folder of CSVs) — validate it, recompute the renewal forecast with a port of the app's own cost engine, answer "what if" questions by applying scenario overrides, and render the app's Overview charts as static SVG. Use whenever the user supplies a lifecycle model export, asks about a lifecycle or renewal model or forecast, asks what renewal spend looks like over 10/30/50 years, asks what happens if an expected life or a cost changes, asks why an asset's replacement cost or expected life looks wrong, or wants charts of a renewal plan.
+description: Review a Trakk Lifecycle model export by running the hosted Trakk engine over it — validate the model against the full check suite, recompute the renewal forecast over any horizon, run what-if scenarios, chart the cashflow, and drill into a single asset — with no software to install. Use whenever the user supplies a Trakk Lifecycle export ZIP, asks whether a lifecycle or renewal model is sound or complete, asks what renewal spend looks like over 10/30/50 years, asks what happens if an expected life or a cost changes, asks why an asset's replacement cost or status looks wrong, or asks what the overdue renewal backlog is. Requires the Trakk MCP server to be connected.
 ---
 
 # Trakk Lifecycle model review
 
-A Trakk Lifecycle export describes one organisation's lifecycle costing model:
-the asset register, the renewal assumptions the user entered, their
-planned-maintenance schedules, their unit-rate library, and the app's own
-computed forecast. Input may be a **ZIP** as the app exports it, a **folder of
-CSVs**, or a single CSV — pass whichever the user has.
+A Trakk Lifecycle export describes one organisation's lifecycle costing model: its assets, their renewal plans, the unit-rate library, the class defaults and the cost index. This skill runs **Trakk's own forecast engine** over that export and helps you read the result.
 
-**Run the script — do not read the CSVs by hand.** The registers run to hundreds
-of rows, the arithmetic has fallbacks you will get wrong from memory, and the
-interesting failures are referential (a plan pointing at a deleted asset, a
-pinned rate that no longer exists) — invisible when reading one file at a time.
+The engine runs **on Trakk's servers**. There is nothing to install: you need a connected MCP server and the export file.
 
-## How you invoke this
+## What you need
 
-**Always go through the launcher**, never `scripts/lifecycle.mjs` directly:
-
-```bash
-node bin/lifecycle.mjs <command> <input>
-```
-
-The skill ships the instructions and the domain reference. **The model code is delivered
-separately** and the launcher finds it — by `--scripts <dir>`, then
-`$TRAKK_LIFECYCLE_SCRIPTS`, then `./trakk-lifecycle.json`, then
-`~/.trakk/lifecycle/scripts/`, then a dev checkout alongside the skill.
-
-If the scripts are not installed, every command exits **3** with a pointer to:
-
-```bash
-node bin/lifecycle.mjs doctor
-```
-
-`doctor` lists every location it looked at, says why each did or did not fire, and prints
-the three ways to install. **Run it first whenever a command fails with exit 3** — the
-problem is deployment, not the model, and nothing else will tell you that.
-
-## Do this first, always
-
-```bash
-node bin/lifecycle.mjs inspect <input>
-```
-
-It is cheap and it tells you the one thing that governs everything else:
-**whether the cost engine can run**, and how much of the register's type
-vocabulary resolves. Then:
-
-```bash
-node bin/lifecycle.mjs report <input> -o review.md
-```
-
-Validate + analyse in one pass, as markdown. Exit `1` when there are errors, `0`
-otherwise, `2` if the input could not be read.
-
-## The engine needs three tables the ZIP does not carry
-
-| Table | Without it |
+| | |
 |---|---|
-| `costIndex.csv` | **The engine will not run.** Every cost escalation resolves to 0, so the tool falls back to reading the app's `model.csv` as-is. |
-| `renewalClasses.csv` | Only assets with their own `exp_life` override get a life; the rest go red. |
-| `assetSchema.csv` | **No asset type resolves to a renewal class.** A real register stores `assets.type` as a display label ("Pipe Fitting - End") while `renewalClasses.types` holds keys (`pipe_fit_end`). This extract is the bridge — one row per type, `type_key,type_name`. |
+| **An MCP connection** to the Trakk server, with an api-key that carries the `lifecycle:run` scope | Supplied by Trakk. Keys carry an expiry date |
+| **A Trakk Lifecycle export** — the `lifecycle-model-*.zip` the app produces under *Export model* | Must include the three reference tables; see [`reference/zip-format.md`](reference/zip-format.md) |
 
-If they are in the input folder they are picked up automatically (several
-filename spellings are accepted). Otherwise: `--price-index`, `--classes`,
-`--asset-schema`.
+The server URL is `https://api.trakkassets.com/mcp` (or `https://trakkapi.web.app/mcp`, the same service). A `GET` on that URL answers with the service name and protocol version and needs **no credential** — use it to confirm the URL is right before you start suspecting the key.
 
-Older exports carry `assetTypeMapping.csv` instead; it is still read as a
-fallback (`--asset-types`), and `X07` will say so. Exports from one day in
-November 2026 carry an inline `type_key` column on `assets.csv` — also still
-read, also reverted.
+## The tools
 
-**`assetSchema.csv` has its own failure mode: staleness.** The schema now travels
-in its own table, so it can be exported from a different moment than the
-register. `X10` fires when a register type is absent from the extract — those
-assets resolve to nothing at all.
+**Call `tools/list` before your first request and work from what it returns.** The server is versioned and gains capability over time; this document describes the full surface, and an older server will offer a subset. If a tool or an argument below is not in `tools/list`, it is not deployed yet — say so plainly and work with what is there, rather than calling it and reporting the error as a problem with the model.
 
-**If `inspect` says types do not resolve, say so before quoting any number.** A
-forecast built on 0-of-91 resolved types is not a forecast of that portfolio —
-it is a forecast of the handful of assets carrying their own overrides. Ask the
-user to export the Asset Type Mapping screen.
+### `lifecycle_report`
 
-## The commands
+| Argument | | |
+|---|---|---|
+| `fileData` | **required** | The export ZIP, base64-encoded |
+| `include[]` | optional | What to compute. Default `['forecast']`. Also `validation` (the full check suite, by finding id), `schedules` (per-asset rows), `groups` (cost by type, class and root), `charts` |
+| `years`, `startYear`, `binSize` | optional | The forecast window. Defaults are thirty years from the current year in five-year bins. **Ask for the horizon the client asked about** rather than reporting thirty and hoping |
+| `detail` | optional | `summary` (default) or `full`. `full` returns every schedule row and can be very large — only on a register small enough to justify it |
+| `assets[]` | optional | Specific asset ids. This is how you answer a question about one asset; do not pull the whole register to find it |
+| `charts[]` | optional | Which charts to render, when `include` has `charts` |
+| `engineVersion` | optional | Only to reproduce an older run deliberately. Omit it and you get the current engine, stamped in the response |
 
-| Command | Use it when |
-|---|---|
-| `doctor` | Where the model scripts resolved from. The only command that works without them |
-| `inspect <in>` | Always first. What is present, the metadata, the scenario map, and whether the engine is ready |
-| `validate <in> [--json]` | Just the findings, no numbers. |
-| `analyse <in> [--json]` | Just the numbers, no findings. `--json` for arithmetic of your own. |
-| `report <in> [-o FILE]` | The deliverable. |
-| `forecast <in> [--json]` | Run the engine. Per-bin and per-year cashflow, per-asset schedules, flag tally. |
-| `scenario <in> …` | Answer a "what if" — one or several alternatives at once. See below. |
-| `package <in> --scenario F -o DIR` | The decision pack: base-case CSVs + scenario JSON + comparison charts + the review. Hand this to a decision-maker. |
-| `charts <in> -o DIR` | Five SVGs plus an `index.html` — the Overview page, static. |
-| `parity <in>` | Engine vs the app's own `model.csv`, asset by asset. Run it before trusting a recomputed number on an unfamiliar export. |
-| `csv <in> <table> [--where col=value] [--limit N]` | Pull one table out to grep or quote. |
-| `asset <in> <assetID>` | One asset across every table, plus its resolved class, pinned rate, engine detail and children. Reach for this the moment a question is about a specific asset. |
-| `edit <in> --where k=v --set k=v [--dry-run]` | Write plan or asset field changes back to the folder. See below. |
-| `edit <in> --from-scenario FILE --scenario "Name" [--dry-run]` | Commit a named scenario from a set as the new baseline. |
-| `rebuild <in>` | Regenerate `model.csv` from the cost engine. Run after `edit`. |
+### `lifecycle_scenario`
 
-Window options throughout: `--years N` (default 30), `--start YYYY` (default
-this year), `--bin N` (default 5). `--app-model` reads the app's `model.csv`
-instead of recomputing — use it when you want to review *what the app produced*
-rather than what it should have produced.
+| Argument | | |
+|---|---|---|
+| `fileData` | **required** | The export ZIP, base64-encoded |
+| `scenarios[]` | **required** | One to three what-ifs. Each names the assets it targets and the values it overrides — an expected life, a cost, a cost method |
+| `years`, `startYear`, `binSize` | optional | Same window arguments, applied to the baseline and every scenario alike |
 
-## Answering a "what if"
+**Three scenarios is the engine's limit**, not a convention. A fourth is rejected. If the client wants more, run them in batches and say that each batch shares a baseline.
 
-```bash
-node bin/lifecycle.mjs scenario <in> \
-  --where 'renewal_class=Pipework & Conduits' --set exp_life=120
-```
+Both tools are synchronous and take a couple of seconds. The request limit is about 9 MB of ZIP (base64 inflates by a third); a council-scale export is well under 1 MB.
 
-For anything with more than one rule, write a JSON file and pass `--scenario`:
+**Encode the file, do not describe it.** If you cannot read the user's file as bytes, say so and ask them to attach it — do not guess at numbers or carry figures over from an earlier conversation. Each call is independent and the server keeps nothing: a follow-up question means sending the file again, so prefer one well-chosen call with the right `include` to four narrow ones.
 
-```json
-{ "name": "Extend pipework life",
-  "rules": [
-    { "where": { "renewal_class": "Pipework & Conduits" }, "set": { "exp_life": 120 } },
-    { "where": { "status": "red" }, "set": { "cost_method": "MANUAL", "manual_cost": 25000, "cost_year": 2026 } }
-  ] }
-```
+## What comes back
 
-Rules apply **in order**, so a broad rule can be narrowed by a later one.
-Nothing is written to disk — the baseline is always retained and reported
-alongside, so every answer is a delta rather than a bare number.
+`meta`, `summary` and `warnings` always; `findings`, `schedules`, `groups`, `bins`, `annual` and `charts` according to `include`. `lifecycle_scenario` returns a baseline, an outcome per scenario, and the comparison between them. Every field is documented in [`reference/report-shape.md`](reference/report-shape.md) — **read it before you quote a number**, because some of the field names do not mean what they sound like.
 
-`where` matches asset columns, plan columns, the **resolved** `renewal_class`,
-and the baseline `status`. Strings match case-insensitively; an array matches
-any member; `"*"` matches everything; `""` matches *unset*; `"!"` matches *has a
-value*; `"<25"` and `">=2040"` compare numerically.
+The two that bite:
 
-Two traps worth knowing:
+- **`summary.byAssetType` is a count of assets, not a cost.** It answers "how many pumps", never "how much will pumps cost". Cost by type is yours to compute from `schedules`.
+- **`summary.totalRenewalCost` is one replacement per asset, not a 30-year cashflow total.** It includes assets whose replacement year falls outside any window you are discussing, and it excludes nothing for being overdue.
 
-- `where: { exp_life: "" }` selects assets whose **plan** field is blank — which
-  includes assets that do have a life from their class default. Setting
-  `exp_life` on those *overrides* the class, which can move the forecast in the
-  direction you did not expect. Read the per-rule match count before believing
-  the delta.
-- Changing a life on an asset whose cost is 0 moves nothing. If a scenario
-  reports no change, check the flag tally in `forecast` first — a register where
-  most assets have no `c_inst` cannot respond to life changes.
+`meta.engineVersion` and `meta.exportDate` are the provenance of every figure you report. Quote them once, near the numbers — someone reading your report in three years needs to know which engine produced it and against which export.
 
-Always report the **per-rule audit** (how many assets each rule matched)
-alongside the delta. A rule that matched nothing is flagged; say so rather than
-reporting a $0 change as if it were an answer. Note the audit's "matched" count
-and the "actually changed" count differ when a rule sets a value an asset
-already had.
+## Say what "plan" means, because it means three things
 
-### The scenario map in `trakk-config.yaml`
+The word is overloaded in this domain, and conflating the three is the single most common way a lifecycle conversation goes wrong:
 
-```bash
-node bin/lifecycle.mjs scenario <in> --scenario set.json --export-config pack/
-```
+1. **A renewal plan row** — the organisation has entered an intended renewal for that asset in the app. *This is not visible in the hosted report.* Do not claim it either way.
+2. **A resolved life and cost** — the engine found an expected life and a replacement cost for the asset, so it produces a dated, costed event. Visible: `exp_life` and `replacement_cost` are both populated.
+3. **The status colour** — `status`, a red / yellow / green / rollup judgement about the *quality* of (2), rolled up across the asset's descendants.
 
-Writes a `scenarios:` **map** into `trakk-config.yaml` — name → `{ file, notes, rules,
-grandTotal, vsBaseline }` — and one JSON per scenario beside it. The YAML carries the
-headline so a person opening the folder can read it; the JSON carries the per-asset
-working. An existing config is merged, not clobbered, so the app's own metadata survives.
+When you use the word, say which one you mean.
 
-`inspect` lists the map when one is present, so you can see what scenarios a folder holds
-before opening anything.
+## Coverage — define it once, and do not call it "percent built"
 
-### Committing a scenario as the new baseline
+**The mistake to avoid:** taking the number of assets that have their own costed renewal, dividing by the register size, and presenting that as how much of the model is built. A large rolled-up count is often *deliberate* — an organisation models a pipe network as one parent with 300 children on purpose. Reporting that as "11% built" tells the client their model is broken when it is working as designed.
 
-The natural progression is: model a scenario → compare it → decide to keep it. When a scenario is chosen, commit it and regenerate the forecast:
+Three sets, all computable from `schedules`:
 
-```bash
-node bin/lifecycle.mjs edit <in> --from-scenario set.json --scenario "Extended pipe life"
-node bin/lifecycle.mjs rebuild <in>
-```
+| Set | How to identify it | What it means |
+|---|---|---|
+| **Costed** | `included == "true"` and `replacement_cost > 0` | Has its own dated, costed renewal. Contributes real money to the forecast |
+| **Rolled up** | `included == "false"` (`status == "rollup"`; `excluded_reason` says why) | Its spend is counted under a parent. **Covered, not missing** |
+| **In at zero** | `included == "true"` and `replacement_cost == 0` | In the forecast contributing **nothing**. Usually `status == "red"` — no expected life or no cost |
 
-`edit` writes the scenario's plan changes back to `renewal.csv` (and `assets.csv` if the scenario touches asset fields). `rebuild` regenerates `model.csv` from the updated plans. After both commands, the folder reflects the new baseline — `inspect` and `report` will show the committed numbers.
+**Costed + rolled up is the headline coverage figure.** Lead with it.
 
-You can also commit a one-off field change without a scenario file:
-
-```bash
-node bin/lifecycle.mjs edit <in> --where 'renewal_class=Pipework & Conduits' --set exp_life=120
-node bin/lifecycle.mjs rebuild <in>
-```
-
-**Safety rules — these matter because there is no undo:**
-
-- Always `--dry-run` first. It prints exactly what would change (matched count, example asset IDs) without writing anything.
-- The tool backs up `renewal.csv`, `maintenance.csv`, `assets.csv` and `trakk-config.yaml` to a timestamped `_backup_<ISO>/` folder before the first write of a session. Keep these.
-- After any `edit`, `model.csv` is stale. Run `rebuild` before quoting a forecast number.
-- `rebuild` refuses when the cost index is missing. It will not write a model.csv full of zeroes over a good one.
-- **Only a folder of CSVs can be edited.** A ZIP is read-only. If the user has a ZIP, unpack it first.
-- The writable fields are: plan fields (`exp_life`, `rep_year`, `residual_pct`, `cost_method`, `manual_cost`, `cost_year`, `confidence`, `model_level`, `preferred_rate_code`, `plan_comment`) and selected asset attributes (`label`, `man`, `mod`, `ser`, `ds_inst`, `opstat`, `crit`, `description`, `c_inst`, `replace_cost`). `assetID`, `parent`, and `type` are structural and cannot be changed here.
-
-**When to loop in the app instead:** changing an asset's type, moving it in the hierarchy, or merging registers — those are the app's job. The app has the full re-keying and audit trail infrastructure; this tool does not.
-
-### Exporting a scenario
-
-```bash
-node bin/lifecycle.mjs scenario <in> --scenario set.json --export-json scenarios.json
-```
-
-The JSON is the handover format — **not CSV**. The app will grow an
-apply/commit workflow against it, so it carries everything needed to commit a
-scenario without this tool present:
-
-- `source` — which export it was computed from, and its type-resolution coverage, so a reader can tell whether the base case still matches what the app holds.
-- `scenarios[].rules` — the **intent**.
-- `scenarios[].audit` — what each rule actually selected. The rules alone do not prove this.
-- `scenarios[].delta` — the resolved per-asset before/after. The **effect**: exactly what the app commits.
-- `scenarios[].outcome` — the figures a decision-maker reads.
-
-Do not emit a scenario as `renewal.csv` and tell someone to import it. The app's
-importer has no concept of a scenario, so that **overwrites their baseline plan**
-silently.
-
-## The decision pack
-
-```bash
-node bin/lifecycle.mjs package <in> --scenario set.json -o pack/
-```
-
-Base-case CSVs (verbatim) + `scenarios.json` + `review.md` + all the charts +
-a `README.md` with a reading order. The inputs travel with the conclusions, so
-the pack is auditable on its own months later. This is the thing to produce when
-someone asks for "the numbers for the workshop".
-
-## Charts
-
-```bash
-node bin/lifecycle.mjs charts <in> -o charts/ --group class
-```
-
-`status.svg` (KPI bar + status mix), `bins.svg` (OVR-1, binned renewal vs PM),
-`annual-renewal.svg` (OVR-2), `annual-pm.svg` (OVR-3), `treemap.svg` (OVR-5,
-grouped by `root`, `class` or `type`), and `index.html` with all five. Plain
-SVG — no JS, no CSS file, no web fonts — so they paste into a document and
-survive being emailed. `scenario … -o out.svg` writes the comparison chart.
+**"In at zero" is the caveat that matters most**, and it belongs next to the total, not several lines below it: every asset in that set makes `totalRenewalCost` an **understatement** rather than an estimate. Say how many, and say it plainly.
 
 ## How to read the result
 
-Work down in this order; stopping early wastes the user's time on symptoms.
+1. **Warnings, then findings.** `warnings` is short and structural: `Engine not ready` means the figures are not trustworthy at all — stop and say so rather than analysing them, and missing member tables means part of the model never arrived. Then `findings`, if you asked for `validation`: quote the finding id and say which assets are affected. **An error means the model is wrong or will not re-import cleanly** — a duplicate key silently discards rows, a dangling parent breaks rollup, a bad cost method silently reverts to residual. Count carefully before you lead with it, though: three errors affecting one asset each is not the headline when half the register is uncosted.
+2. **Then coverage**, as above: costed + rolled up as the headline, "in at zero" as the caveat on the total.
+3. **Then the overdue backlog.** `replacement_year` earlier than the current year is a renewal that was already due. Sum `replacement_cost` across those rows. This is real spend the organisation is carrying today, and it is frequently the most important number in the report — but it is **yours to derive**; nothing in `summary` surfaces it.
+4. **Then the cashflow.** `summary.renewalsByYear`, read as a window: state which years you are summing and acknowledge the years outside it.
+5. **Then the detail** — specific assets, types, classes — from `schedules`, in answer to actual questions rather than as a dump.
 
-1. **Errors first.** An error means the model is wrong or will not re-import
-   cleanly — a duplicate key silently discards rows, a dangling parent breaks
-   rollup, a bad `cost_method` silently reverts to RESIDUAL. Quote the finding
-   id (`S07`, `R06`, …) and say which assets are affected.
-2. **Then coverage.** A model where 40 of 375 assets have a renewal plan is not
-   a model with a forecast problem; it is a model that is 11% built. Say that
-   plainly rather than analysing the cashflow of a tenth of the register.
-3. **Then the red count.** `red` status means no expected life or no cost: the
-   asset is in the forecast contributing **zero**. A big red count makes the
-   grand total an understatement, not an estimate.
-4. **Then the overdue backlog.** The engine deliberately leaves a missed renewal
-   out of the forecast events. That backlog is real spend sitting outside every
-   number in the cashflow table. It is usually the single most important thing
-   to tell an asset manager.
-5. **Then the cashflow and class rollup** — the numbers people actually asked for.
-6. **Then the gaps** — the shortest route to a better model.
+### Reconcile your totals before you present them
 
-## What this tool does not do
+`totalRenewalCost` and the sum of `renewalsByYear` over a window will differ, and a client who notices before you do will stop trusting the whole report. The gap has three sources: assets with no `replacement_year` at all (in the total, in no year), assets renewing outside your window, and overdue assets sitting in past years. Name the gap and which of the three explains it.
 
-- **It does not write to ZIPs.** The `edit` and `rebuild` commands require a folder of CSVs — a ZIP is read-only. Unpack it with `unzip` before editing.
-- **It does not read `schema.merged`.** The display-label → type-key map lives in
-  the platform schema, which is why `assetTypeMapping.csv` has to come along.
-- **It does not know the org's parent-cost default.** the default is `exclude`; if the org has set a different
-  one, pass it through a scenario or expect parent assets to be excluded where the app
-  included them.
-- **It does not discount.** Costs are in today's dollars, undiscounted — as the app forecasts them. There is no NPV.
+An annual average computed from a 30-year window and an annual average computed from a class rollup will also differ, for the same reasons plus uneven event timing. **The gap is the message, not an error to hide.**
 
-## Status is tree-aware — do not report the per-asset one as the headline
+## Speak asset management, not code
 
-`model.csv`'s `status` column is the app's `treeStatusFor()`: a parent takes the
-**worst status among its descendants** (`red > yellow > green > rollup`). This
-tool computes both and reports the tree one as the headline.
+Findings are for an asset manager. Never surface internal names — not function names, not field names from the engine, not status enum values dressed up as jargon. Say the consequence and the fix:
 
-It matters because the per-asset status of a parent in `exclude` mode is `rollup`
-— "nothing to see here" — while the tree says `red` if anything beneath it is
-broken. Reporting the per-asset status at parent level therefore **undercounts
-red at exactly the level a portfolio gets read at**. On the Waimea export the
-difference is 28 assets.
+- ✗ "`resolveParentMode()` returned exclude for 96 assets"
+- ✓ "96 assets have their renewal counted at their parent instead of individually. That is normal for a network modelled as one item — worth confirming it is deliberate for these."
 
-`parity` reports both (`tree status` ~99.7%, `plan status` ~87%). If you see the
-plan-status figure quoted as a parity failure, it is not one.
+Quote an asset by its `label`, with the `assetID` in brackets only if the user needs to find it in the app.
+
+## What this does not do
+
+- **No write-back.** Nothing here changes the model. To change it, the user edits in the app, or edits the CSVs and uses the app's **Import model (.zip)**. There is no hosted editor.
+- **No discounting.** Costs are in today's dollars, index-adjusted, undiscounted — exactly as the app forecasts them. There is no NPV here.
+- **No access to the live organisation.** Everything is computed from the export the user supplies, so the answer describes the model **as at the export date** in `meta`. If that date is months old, say so before anyone acts on the numbers.
+- **No memory between calls.** The server keeps nothing. Two questions about the same model mean two uploads.
+- **No more than three scenarios per call**, and no scenario that changes the register's shape — scenarios override values on existing assets, they do not add or remove assets.
+- **No reconstruction of the engine's arithmetic.** The cost formulas, resolution orders and matching algorithm are not published. You can explain what a number means; you cannot derive why it came out at that exact figure. If a client disputes a specific cost, the question goes to Trakk.
+
+## Status is tree-aware — do not report a per-asset reading as the headline
+
+`status` in `schedules` is the **worst of the asset and all its descendants**, in the order red → yellow → green → rollup. This matches what the app itself shows, so your status counts will agree with the client's screen. Two consequences:
+
+- A green asset with one uncosted child reads **red**. That is correct and it is the point — the parent's number is not trustworthy while a child is uncosted.
+- Counting statuses gives you a count of *subtrees in trouble*, not of broken assets. Say "assets whose renewal picture includes a gap", not "broken assets".
+- **Name the culprit when the server tells you.** Where a schedule row carries `worst_from`, that is the descendant whose status the parent inherited — the useful answer to "why is this pump station red?" is that id and its own reason, not the parent's colour. If the field is absent, look at the asset's children in `schedules`.
 
 ## Before you explain anything about the model
 
-Read [`reference/model.md`](reference/model.md) — the **concept guide**. What a renewal
-class is, how the three cost methods differ in character, how parent rollup decides what
-gets counted, what each status colour means, and the behaviours that surprise people: an
-install date inherited from a parent, an overdue renewal sitting outside every total, a
-pinned unit rate degrading quietly when it is deleted.
+Read [`reference/model.md`](reference/model.md) — expected life, install year, the three cost methods and how UNIT matching behaves, cost indexing, planned maintenance, rollup, and what the status colours mean. Most "why is this number wrong?" questions are answered there, and answering from first principles instead will get it wrong.
 
-**For the precise formulas, resolution orders and the matching algorithm, read the
-extended reference.** It ships with the model engine rather than with this skill:
+For what must be in the ZIP and the two namespace quirks to expect, read [`reference/zip-format.md`](reference/zip-format.md).
 
-```bash
-node bin/lifecycle.mjs doctor      # prints "Extended reference: <path>"
-```
+## When it fails
 
-Reach for it when you need to explain *why* a specific asset produced a specific number.
-The fallback chains are specific and counter-intuitive, and the concept guide deliberately
-does not spell them out — so **do not infer a formula from the concept guide**. If
-`doctor` reports the extended reference is not present, the engine install is incomplete:
-say so and re-deploy rather than guessing.
+| What you see | What it is |
+|---|---|
+| `401` / `-32001 Authorization header required` | No credential sent. The connection is not configured |
+| `-32001 principal has expired` | The api-key's expiry has passed. Trakk reissues it; nothing is wrong with the file |
+| `-32001 principal lacks lifecycle:run scope` | The key is valid but not entitled to this tool. Ask Trakk to add the scope |
+| `404`, or HTML instead of JSON | Wrong URL. `GET` the endpoint — it should answer with a service name |
+| `-32603 lifecycle_report failed: …` | The ZIP could not be read. Usually not an export, or an export missing its member tables |
+| A result with `engineReady: false` | The file parsed but the engine could not run — almost always a missing cost index. The numbers are not usable |
 
-- [`reference/zip-format.md`](reference/zip-format.md) — every file and column, which are round-trip vs export-only, and the three reference tables.
-- [`reference/checks.md`](reference/checks.md) — every finding id, what triggers it, and how to fix it.
+Report a failure as what it is. A credential problem is not a data problem, and saying "the model could not be analysed" when the key expired sends the user looking in the wrong place.

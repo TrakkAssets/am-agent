@@ -1,6 +1,9 @@
 {
   "name": "lifecycle-review",
-  "version": "0.3.0",
-  "description": "Understand the Trakk Lifecycle costing model and review a model export — structural validation, referential integrity, a recomputed renewal forecast, multi-scenario comparison and a decision pack. The model engine is delivered separately; run `doctor` to see where the skill expects it.",
-  "author": { "name": "Trakk Assets", "url": "https://trakkassets.com" }
+  "version": "1.0.0",
+  "description": "Review a Trakk Lifecycle model export using Trakk's hosted engine \u2014 validate it against the full check suite, recompute the renewal forecast over any horizon, run what-if scenarios, chart the cashflow and drill into a single asset, with nothing to install. Requires a connection to the Trakk MCP server.",
+  "author": {
+    "name": "Trakk Assets",
+    "url": "https://trakkassets.com"
+  }
 }

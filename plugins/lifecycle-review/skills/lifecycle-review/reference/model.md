@@ -67,9 +67,11 @@ Matching can fail in several distinct ways, and the review names which one:
 | `no-match` | Rates exist but none match this asset |
 | `ambiguous` | Several rates match equally well — the rate definitions need narrowing |
 
-A pinned rate that has since been deleted **degrades quietly**: the asset is flagged and
-falls back to automatic matching, which can produce a different number than the user
-intended. The review reports this (`R06`).
+A pinned rate that has since been deleted **degrades quietly**: the asset falls back to
+automatic matching, which can produce a different number than the user intended. The
+hosted report does not call this out — it surfaces as a `confidence` other than `good`, or
+as a cost that the client says is not what they entered. If a client disputes a unit-rate
+cost, a deleted pinned rate is the first thing to ask about.
 
 ## Cost indexing
 
@@ -142,22 +144,22 @@ Over a window (30 years from the current year by default), events from included 
 collected, binned into periods, and summed. The review reports the grand total, the annual
 average, how many assets are excluded, and how many carry cost flags.
 
-An event outside the window is **dropped, not clamped** — so a horizon shorter than an
-asset's expected life shows no renewal for it at all. Widen the horizon (`--years`) if a
-total looks suspiciously small.
+An event outside the window is **dropped, not clamped** — so an asset whose expected life
+runs past the horizon contributes no renewal event to the binned forecast at all. The
+hosted report's window is fixed at thirty years from the current year, in five-year bins,
+and is not adjustable. If a binned total looks suspiciously small, the explanation is
+usually assets renewing beyond the horizon: they are still present in `schedules` with
+their own `replacement_year`, so count them there.
 
 ## Extended reference
 
-The precise resolution orders, cost formulas, matching algorithm, escalation arithmetic and
-event-projection rules are documented in **`reference/model-extended.md`**, which ships
-with the model engine rather than in this repo.
+The precise resolution orders, cost formulas, unit-rate matching algorithm, escalation
+arithmetic and event-projection rules are the engine's specification. **They are not
+published**, and they are not available to a hosted client.
 
-After installing the engine, find it next to the scripts:
-
-```bash
-node bin/lifecycle.mjs doctor      # prints the resolved engine directory
-# the extended reference is at <that directory>/reference/model-extended.md
-```
-
-Read it when you need to explain *why* a specific number came out as it did, rather than
-what the number means.
+So this document is the limit of what you can explain from first principles. It covers what
+each number *means*; it does not let you re-derive *why* a particular figure came out as it
+did. When a client needs that — a disputed replacement cost, an unexpected class
+resolution — the honest answer is that the figure comes from Trakk's engine at the stamped
+version, and the question goes to Trakk. Do not reconstruct the arithmetic from the
+outputs and present the reconstruction as the rule.
