@@ -17,7 +17,7 @@ Produced by **Export model (.zip)** on the Import/Export panel (admin only).
 | `costIndex.csv` | export only | `date` | The escalation series (exports ≥ 2026-11-18) |
 | `assetSchema.csv` | export only | `type_key` | Label↔key bridge, **frozen at two columns** (exports ≥ 2026-11-18) |
 | `schema.json` | export only | — | The merged-schema profile (exports ≥ 2026-11-19) — see below |
-| `trakk-config.yaml` | export only | — | Export metadata: app type/version, counts, `schemaVersion` |
+| `trakk-config.yaml` | export only | — | Export metadata: app type/version, counts, `schemaVersion`; exports ≥ 2026-12-01 also declare `model.costind_ref` (the cost-index lookup row — a quarter, not the index value) and `model.model_yrs` (the presented window length). A recompute uses these in place of deriving; a corrected index figure is picked up because the reference, not the value, is stored |
 
 \* `assets.csv` is re-imported only when the org has `allowDirectEdits`; it is
 skipped otherwise, and even then only the editable attribute subset is written
@@ -112,7 +112,7 @@ review tool cross-checks the two and reports the drift (`E01`).
 | `exp_life` | Resolved expected life |
 | `replacement_year` | First replacement |
 | `replacement_cost` | **Already indexed to today** |
-| `confidence` | From the plan or the matched rate |
+| `confidence` | By cost method (ruling 2026-12-01): UNIT → the matched rate's confidence, MANUAL → the entered plan confidence, RESIDUAL (capital) → the literal `average` |
 | `included` | `true` / `false` — whether the asset is in the forecast total |
 | `excluded_reason` | Which inclusion rule fired |
 
@@ -143,8 +143,11 @@ members — the loader picks them up by name, and accepts several spellings
 
 The escalation series, from the Cost Index screen. Only `plant_index` is used.
 `date` may be fractional (`2018.25` = Q2 2018); the engine compares numerically.
-The **current index** is the `plant_index` of the newest row — the app keeps the
-same number in `modelParams.current_index` (default 1060).
+The **current index** is resolved from `trakk-config.yaml`'s `model.costind_ref`
+(the lookup row, exports ≥ 2026-12-01); without it, the fallback is the
+`plant_index` of the newest row — the app keeps the same number in
+`modelParams.current_index` (default 1060). The engine reports which path it
+took (`refs.coverage.currentIndexSource`).
 
 **Required.** Without it no cost can be escalated between years, so the engine
 refuses to run rather than report unescalated or zero figures.

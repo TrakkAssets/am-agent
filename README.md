@@ -57,7 +57,7 @@ servers and the skill reaches it over MCP. What you need from Trakk is one URL a
 api-key:
 
 ```
-https://api.trakkassets.com/mcp
+https://api.trakkassets.com/mcp/
 Authorization: Key <your-api-key>
 ```
 

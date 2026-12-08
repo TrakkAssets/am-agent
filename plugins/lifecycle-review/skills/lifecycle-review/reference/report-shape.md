@@ -13,17 +13,18 @@ Four top-level blocks. Read this before quoting any figure — the names of two 
 | `assetCount` | Assets parsed from the export |
 | `engineReady` | **If `false`, the figures are not usable.** The export parsed but the engine could not run — almost always a missing cost index |
 | `computedAt` | When this run happened |
+| `window` | `{ startYear, years, startYearSource, yearsSource }` — the window the forecast ran over. `yearsSource` is `"declared"` (export's `model_yrs`), `"caller"` (you passed `years`), or `"default"` (30-year fallback). Quote it alongside any period-dependent figure |
 
 ## `summary` — four aggregates, two of them misnamed
 
 | Field | What it actually is |
 |---|---|
-| `totalRenewalCost` | The sum of `replacement_cost` across **included** assets. **One replacement per asset**, not a 30-year cashflow total. No window is applied: an asset renewing in 2071 is in here. Overdue assets are in here too |
+| `portfolioRenewalCost` | The sum of `replacement_cost` across **included** assets. **One replacement per asset, no window applied.** An asset renewing in 2071 is in here. Overdue assets are in here too. This is a portfolio total — the theoretical full-replacement cost — not a period cashflow. Compare against `meta.window` to see what period any other figure covers |
 | `assetCount` | Same as `meta.assetCount` |
 | `byAssetType` | **A count of assets per type. Not a cost.** The tool's own description calls it "costs by asset type" and that is wrong — it is `{ "Pump": 42, ... }`. Cost by type is yours to compute from `schedules`, or ask for `include: ['groups']` where the server offers it. On servers that have the `groups` block this field is named `countByAssetType`; treat either name as a count |
-| `renewalsByYear` | `{ "2031": 184210.55, ... }` — `replacement_cost` summed by `replacement_year`, for included assets only. **Contains past years** (overdue renewals) and years beyond thirty. Assets with no `replacement_year` appear in no year at all |
+| `renewalsByYear` | `{ "2031": 184210.55, ... }` — replacement cost (not PM) summed per calendar year across all included assets. Built from the engine's `annualRows` output, so it respects the declared window. **Contains past years** (overdue renewals). Assets with no `replacement_year` appear in no year at all |
 
-So `totalRenewalCost` and the sum of `renewalsByYear` do not match, and neither matches a thirty-year window. See *Reconciling the totals* below.
+So `portfolioRenewalCost` and the sum of `renewalsByYear` do not match, and neither is the same as the windowed `grandTotal`. See *Reconciling the totals* below.
 
 ## `schedules` — one row per asset
 
@@ -76,7 +77,7 @@ rolled up  = schedules where included == "false"
 in at zero = schedules where included == "true" and replacement_cost == 0
 ```
 
-**Costed + rolled up is the headline coverage figure.** "In at zero" is the reason `totalRenewalCost` is an understatement rather than an estimate — report it next to the total, with a count.
+**Costed + rolled up is the headline coverage figure.** "In at zero" is the reason `portfolioRenewalCost` is an understatement rather than an estimate — report it next to the total, with a count.
 
 ### Overdue backlog
 
@@ -98,13 +99,26 @@ Not the same thing as `summary.byAssetType`, which counts.
 
 ### Reconciling the totals
 
-`totalRenewalCost` minus the sum of `renewalsByYear` over your chosen window differs by exactly three populations. Work out which one dominates before presenting either number:
+There are **three different totals** here and they are not meant to agree. Know which one you are quoting:
 
-1. Assets with no `replacement_year` — in the total, in no year.
-2. Assets renewing outside the window.
-3. Overdue assets, sitting in years before the current one.
+| | What it counts |
+|---|---|
+| `portfolioRenewalCost` | **One replacement per included asset**, no window. "What it would cost to replace the covered portfolio once, in today's indexed dollars" |
+| sum of `renewalsByYear` | **Renewal events inside the window**, excluding planned maintenance |
+| windowed `windowedRenewalCost` / `grandTotal` | **Everything in the window** — renewal events *plus* planned maintenance |
 
-An annual average over a window and an annual average from a class rollup will differ too, additionally because events cluster. Explain the gap; do not average it away.
+The two biggest reasons they diverge, and the first one surprises people:
+
+1. **Repeat cycles.** The portfolio figure counts each asset once; a window counts every renewal that falls inside it. An asset with a 15-year life renews roughly six times in a hundred years. So a long window can *exceed* the portfolio total several times over — on a real 413-asset model the portfolio figure was $10.8M while the 100-year windowed figure was $23.8M. A windowed total larger than the "replace everything once" total is **correct**, not a bug.
+2. **Planned maintenance.** In the windowed total, not in `renewalsByYear`. Sum the year series and it will fall short of the headline by exactly the PM spend.
+
+Then three smaller populations, any of which can dominate on a given model:
+
+3. Assets with no `replacement_year` — in the portfolio total, in no year.
+4. Assets renewing outside the window.
+5. Overdue assets in years before the window starts.
+
+An annual average over a window and an annual average from a class rollup will differ too, additionally because events cluster. **Name the gap and which of these explains it.** A client who notices before you do will stop trusting the whole report.
 
 ---
 
@@ -122,7 +136,7 @@ Severity is the signal for whether the model is *wrong* versus *coarse*. An erro
 
 ## `groups` — cost aggregation (`include: ['groups']`)
 
-Replacement cost summed by asset type, by renewal class and by root asset. This is the engine's own aggregation, so it reconciles with `totalRenewalCost` by construction — unlike anything you add up yourself from `schedules`.
+Replacement cost summed by asset type, by renewal class and by root asset. This is the engine's own aggregation, so it reconciles with `portfolioRenewalCost` by construction — unlike anything you add up yourself from `schedules`.
 
 Use it for "what is our biggest renewal exposure by type", and prefer it over hand-summing.
 
@@ -150,7 +164,7 @@ Pass them through to the user as SVG rather than describing them, and do not red
 
 Returns the baseline run, an outcome per scenario, and the comparison between them.
 
-Each outcome carries the scenario's name, its own forecast totals and the delta against the baseline. The comparison carries the series for all of them together, which is what the scenario charts render.
+The baseline and each outcome carry `windowedRenewalCost` — the forecast `grandTotal` for the declared or requested window (not the portfolio total). The delta is `outcome.windowedRenewalCost − baseline.windowedRenewalCost`. The comparison carries the series for all of them together, which is what the scenario charts render.
 
 **Report the delta, not the absolute.** A client asking "what if pipework lasted 120 years" wants the change — "about $1.4M less over thirty years, and the 2041–2045 peak flattens" — not two unrelated grand totals they have to subtract. State the baseline once for context.
 

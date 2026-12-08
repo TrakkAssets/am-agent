@@ -16,7 +16,7 @@ The engine runs **on Trakk's servers**. There is nothing to install: you need a 
 | **An MCP connection** to the Trakk server, with an api-key that carries the `lifecycle:run` scope | Supplied by Trakk. Keys carry an expiry date |
 | **A Trakk Lifecycle export** — the `lifecycle-model-*.zip` the app produces under *Export model* | Must include the three reference tables; see [`reference/zip-format.md`](reference/zip-format.md) |
 
-The server URL is `https://api.trakkassets.com/mcp` (or `https://trakkapi.web.app/mcp`, the same service). A `GET` on that URL answers with the service name and protocol version and needs **no credential** — use it to confirm the URL is right before you start suspecting the key.
+The server URL is `https://api.trakkassets.com/mcp/` (or `https://trakkapi.web.app/mcp/`, the same service). **Keep the trailing slash** — it is part of the route, and without it the request does not reach this service. A `GET` on that URL answers with the service name and protocol version and needs **no credential** — use it to confirm the URL is right before you start suspecting the key.
 
 ## The tools
 
@@ -55,7 +55,7 @@ Both tools are synchronous and take a couple of seconds. The request limit is ab
 The two that bite:
 
 - **`summary.byAssetType` is a count of assets, not a cost.** It answers "how many pumps", never "how much will pumps cost". Cost by type is yours to compute from `schedules`.
-- **`summary.totalRenewalCost` is one replacement per asset, not a 30-year cashflow total.** It includes assets whose replacement year falls outside any window you are discussing, and it excludes nothing for being overdue.
+- **`summary.portfolioRenewalCost` is one replacement per asset, no window applied.** It includes assets whose replacement year falls outside any window you are discussing, and it excludes nothing for being overdue. For the period-bound total, use `meta.window` to understand what window was used and derive the figure from `renewalsByYear`.
 
 `meta.engineVersion` and `meta.exportDate` are the provenance of every figure you report. Quote them once, near the numbers — someone reading your report in three years needs to know which engine produced it and against which export.
 
@@ -83,7 +83,7 @@ Three sets, all computable from `schedules`:
 
 **Costed + rolled up is the headline coverage figure.** Lead with it.
 
-**"In at zero" is the caveat that matters most**, and it belongs next to the total, not several lines below it: every asset in that set makes `totalRenewalCost` an **understatement** rather than an estimate. Say how many, and say it plainly.
+**"In at zero" is the caveat that matters most**, and it belongs next to the total, not several lines below it: every asset in that set makes `portfolioRenewalCost` an **understatement** rather than an estimate. Say how many, and say it plainly.
 
 ## How to read the result
 
@@ -95,7 +95,7 @@ Three sets, all computable from `schedules`:
 
 ### Reconcile your totals before you present them
 
-`totalRenewalCost` and the sum of `renewalsByYear` over a window will differ, and a client who notices before you do will stop trusting the whole report. The gap has three sources: assets with no `replacement_year` at all (in the total, in no year), assets renewing outside your window, and overdue assets sitting in past years. Name the gap and which of the three explains it.
+`portfolioRenewalCost` and the sum of `renewalsByYear` over a window will differ, and a client who notices before you do will stop trusting the whole report. The gap has three sources: assets with no `replacement_year` at all (in the portfolio total, in no year), assets renewing outside your window, and overdue assets sitting in past years. Name the gap and which of the three explains it.
 
 An annual average computed from a 30-year window and an annual average computed from a class rollup will also differ, for the same reasons plus uneven event timing. **The gap is the message, not an error to hide.**
 
